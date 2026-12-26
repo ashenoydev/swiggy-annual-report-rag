@@ -1,26 +1,44 @@
-# Python
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python & virtual environments
+.venv/
+venv/
+env/
 __pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
 dist/
 build/
+.pytest_cache/
 
-# Virtual environments
-.venv/
-venv/
-env/
+# Data, PDFs & large binaries
+data/*.pdf
+data/*.PDF
+*.pdf
+*.bin
+*.pkl
+*.pickle
+*.onnx
+*.pt
+*.pth
+*.safetensors
 
-# Environment variables & secrets
-.env
-.env.*
-!.env.example
+# Generated artifacts & indexes
+artifacts/
+chroma_db/
+index/
+*.faiss
+
+# Inspection dumps & temporary images
+*.png
+*.jpg
+*.jpeg
 
 # IDE / OS
 .vscode/
 .idea/
 .DS_Store
-
-# Vector stores / local caches (optional)
-*.faiss
-chroma_db/

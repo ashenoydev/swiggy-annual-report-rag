@@ -1,0 +1,49 @@
+# All tunable pipeline parameters for Swiggy Annual Report RAG.
+# Zero hard-coded fiscal years, page numbers, or currency units.
+
+paths:
+  default_pdf: data/annual-report-2025-26.pdf
+  artifacts_dir: artifacts
+  chroma_dir: chroma_db
+  index_dir: index
+  reports_dir: reports
+  page_audit_csv: reports/page_audit.csv
+  eval_results_md: reports/eval_results.md
+
+extraction:
+  ocr_dpi: 300
+  low_text_char_threshold: 80
+  blank_image_coverage_threshold: 0.02
+  repeated_header_footer_min_ratio: 0.35
+
+chunking:
+  embedding_model: BAAI/bge-small-en-v1.5
+  bge_query_instruction: "Represent this sentence for searching relevant passages: "
+  chunk_target_tokens: 400
+  chunk_min_tokens: 350
+  chunk_max_tokens: 450
+  chunk_overlap_tokens: 60
+  embedding_max_tokens: 512
+
+indexing:
+  chroma_collection_name: swiggy_annual_report
+  chroma_space: cosine
+  embedding_batch_size: 32
+  normalize_embeddings: true
+
+retrieval:
+  reranker_model: BAAI/bge-reranker-base
+  dense_top_k: 20
+  bm25_top_k: 20
+  rrf_k: 60
+  final_top_k: 6
+  rerank_threshold: 0.25  # Placeholder to be tuned during evaluation
+  neighbor_expansion: true
+  neighbor_top_n: 2
+  max_context_chunks: 10
+
+generation:
+  llm_temperature: 0.0
+  max_output_tokens: 1024
+  ollama_timeout_seconds: 120.0
+  max_retries: 2

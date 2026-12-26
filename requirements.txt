@@ -1,0 +1,34 @@
+# Verified pinned versions (PyPI JSON API, Python 3.11+ / tested on 3.14.4)
+
+# PDF, OCR & table extraction
+# Note: rapidocr==3.10.1 replaces rapidocr-onnxruntime==1.4.4 (which caps Python <3.13).
+pymupdf==2.3
+pdfplumber==0.11.11
+rapidocr==3.10.1
+onnxruntime==1.32.0
+pillow==13.0.0
+
+# Embeddings & reranking
+sentence-transformers==6.3.0
+torch==2.16.0
+transformers==5.27.1
+
+# Vector & lexical search
+chromadb==1.5.9
+rank-bm25==0.2.2
+numpy==2.5.5
+
+# LLM & configuration
+google-genai==3.12.0
+httpx==0.29.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+pyyaml==6.0.5
+python-dotenv==1.2.5
+
+# UI & CLI
+streamlit==1.69.0
+rich==15.0.0
+
+# Testing
+pytest==9.2.0
