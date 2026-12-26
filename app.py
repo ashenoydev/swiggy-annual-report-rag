@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+from urllib.request import urlopen
+
 import streamlit as st
 
 from src.cli import MAX_QUESTION_CHARS, check_index_ready, validate_question
-from src.config import load_config
+from src.config import AppConfig, load_config
 from src.generate import generate_grounded_answer
+from src.ingest import run_ingest
 from src.retrieve import HybridRetriever
+
+OFFICIAL_REPORT_URL = (
+    "https://www.swiggy.com/corporate/wp-content/uploads/2026/07/annual-report-2025-26.pdf"
+)
 
 EXAMPLE_QUESTIONS = [
     "What was Swiggy's consolidated revenue from operations in FY 2025-26 and FY 2024-25?",
@@ -25,6 +34,19 @@ def _load_retriever() -> HybridRetriever:
     return HybridRetriever(config=cfg)
 
 
+def _bootstrap_index(cfg: AppConfig) -> None:
+    """Download the official PDF if missing and build the Chroma + BM25 index."""
+    pdf_path = Path(cfg.paths.default_pdf)
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    if not pdf_path.is_file():
+        with st.spinner("Downloading official Swiggy Annual Report FY 2025–26 PDF..."):
+            with urlopen(OFFICIAL_REPORT_URL, timeout=120) as resp, pdf_path.open("wb") as fh:
+                while chunk := resp.read(1024 * 1024):
+                    fh.write(chunk)
+    with st.spinner("Running page audit, OCR, chunking, and building Chroma + BM25 index (first boot only)..."):
+        run_ingest(pdf_path=pdf_path, config=cfg)
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Swiggy Annual Report AI Assistant",
@@ -39,7 +61,13 @@ def main() -> None:
     st.caption("Stateless, grounded RAG Q&A — every answer must come strictly from the indexed Annual Report.")
 
     if not ready or manifest is None:
+        if os.environ.get("AUTO_BOOTSTRAP_INDEX") == "1":
+            _bootstrap_index(cfg)
+            st.rerun()
         st.error(err_msg)
+        if st.button("Download official FY 2025–26 PDF & build index now", type="primary"):
+            _bootstrap_index(cfg)
+            st.rerun()
         st.stop()
 
     with st.sidebar:
