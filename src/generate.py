@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -52,7 +53,13 @@ class BaseLLMClient(ABC):
 class GeminiClient(BaseLLMClient):
     """Official google-genai SDK client at temperature 0.0."""
 
-    def __init__(self, api_key: str | None, model: str, max_output_tokens: int = 1024) -> None:
+    def __init__(
+        self,
+        api_key: str | None,
+        model: str,
+        max_output_tokens: int = 1024,
+        max_retries: int = 2,
+    ) -> None:
         if not api_key or api_key.strip() in ("", "your_key_here"):
             raise LLMConfigurationError(
                 "GEMINI_API_KEY is not configured. Add it to .env or switch LLM_PROVIDER=ollama."
@@ -62,30 +69,56 @@ class GeminiClient(BaseLLMClient):
         self._genai = genai
         self.model = model
         self.max_output_tokens = max_output_tokens
+        self.max_retries = max(0, max_retries)
         self._client = genai.Client(api_key=api_key)
 
     def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.0) -> str:
         from google.genai import types
 
-        try:
-            response = self._client.models.generate_content(
-                model=self.model,
-                contents=user_prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    temperature=temperature,
-                    max_output_tokens=self.max_output_tokens,
-                    response_mime_type="application/json",
-                ),
-            )
-            return response.text or ""
-        except Exception as exc:
-            msg = str(exc)
-            if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "rate limit" in msg.lower():
-                raise LLMRequestError(f"Gemini API rate limit (429): {msg}") from exc
-            if "timeout" in msg.lower():
-                raise LLMRequestError(f"Gemini API timeout: {msg}") from exc
-            raise LLMRequestError(f"Gemini API error: {msg}") from exc
+        last_exc: Exception | None = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                response = self._client.models.generate_content(
+                    model=self.model,
+                    contents=user_prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt,
+                        temperature=temperature,
+                        max_output_tokens=self.max_output_tokens,
+                        response_mime_type="application/json",
+                    ),
+                )
+                return response.text or ""
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc)
+                is_transient = (
+                    "503" in msg
+                    or "UNAVAILABLE" in msg
+                    or "429" in msg
+                    or "RESOURCE_EXHAUSTED" in msg
+                )
+                if is_transient and attempt < self.max_retries:
+                    delay = 1.5 * (2 ** attempt)
+                    logger.warning(
+                        "Transient Gemini error (%s); retrying in %.1fs (%d/%d)",
+                        msg[:80],
+                        delay,
+                        attempt + 1,
+                        self.max_retries,
+                    )
+                    time.sleep(delay)
+                    continue
+                if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "rate limit" in msg.lower():
+                    raise LLMRequestError(f"Gemini API rate limit (429): {msg}") from exc
+                if "503" in msg or "UNAVAILABLE" in msg:
+                    raise LLMRequestError(
+                        f"Gemini API temporarily busy (503 UNAVAILABLE) after {attempt + 1} attempts: {msg}"
+                    ) from exc
+                if "timeout" in msg.lower():
+                    raise LLMRequestError(f"Gemini API timeout: {msg}") from exc
+                raise LLMRequestError(f"Gemini API error: {msg}") from exc
+        raise LLMRequestError(f"Gemini API error: {last_exc}")
 
 
 class OllamaClient(BaseLLMClient):
@@ -132,6 +165,7 @@ def create_llm_client(config: AppConfig, provider_override: str | None = None) -
             api_key=config.env.gemini_api_key,
             model=config.env.gemini_model,
             max_output_tokens=config.generation.max_output_tokens,
+            max_retries=config.generation.max_retries,
         )
     if provider == "ollama":
         return OllamaClient(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -32,6 +33,19 @@ EXAMPLE_QUESTIONS = [
 def _load_retriever() -> HybridRetriever:
     cfg = load_config()
     return HybridRetriever(config=cfg)
+
+
+_INLINE_CITATION_RE = re.compile(
+    r"\s*\[\s*(?:chunk_id\s*=\s*)?[0-9a-f]{16}(?:\s*,\s*(?:chunk_id\s*=\s*)?[0-9a-f]{16})*\s*\]",
+    re.IGNORECASE,
+)
+
+
+def _strip_inline_citations(text: str) -> str:
+    """Remove inline chunk-ID brackets from displayed answer text."""
+    cleaned = _INLINE_CITATION_RE.sub("", text)
+    cleaned = re.sub(r"\s+([.,;:])", r"\1", cleaned)
+    return re.sub(r" {2,}", " ", cleaned).strip()
 
 
 def _bootstrap_index(cfg: AppConfig) -> None:
@@ -90,6 +104,11 @@ def main() -> None:
             max_value=10,
             value=cfg.retrieval.final_top_k,
         )
+        use_reranker = st.checkbox(
+            "Enable Cross-Encoder Reranker (~28s on CPU)",
+            value=False,
+            help="Unchecked uses Hybrid Dense + BM25 RRF (~0.2s warm), which matched reranker Recall@K (0.700) with higher MRR (0.414) in evaluation.",
+        )
         st.divider()
         st.caption(
             f"LLM Provider: `{cfg.env.llm_provider}` | Temperature: `{cfg.generation.llm_temperature}`"
@@ -130,36 +149,21 @@ def main() -> None:
             return
 
         scope_override = None if scope_label == "Auto" else scope_label.lower()
+        retrieval_mode = "full" if use_reranker else "hybrid"
         retriever = _load_retriever()
-        with st.spinner("Retrieving relevant sections and running verification..."):
+        with st.spinner("Retrieving relevant sections and generating verified answer..."):
             retrieval = retriever.retrieve(
                 active_q,
-                mode="full",
+                mode=retrieval_mode,
                 scope_override=scope_override,
                 top_k_override=top_k,
             )
             response = generate_grounded_answer(active_q, retrieval, config=cfg)
 
         st.divider()
-        badge_cols = st.columns(3)
-        with badge_cols[0]:
-            if response.verification_passed and response.found:
-                st.success("Verification: PASSED")
-            elif response.verification_passed and not response.found:
-                st.warning("Not Found in Report")
-            else:
-                st.info("LLM Disabled / Verification Notice")
-        with badge_cols[1]:
-            st.metric("Basis Used", response.basis_used)
-        with badge_cols[2]:
-            score_txt = f"{retrieval.max_rerank_score:.4f}" if retrieval.max_rerank_score is not None else "n/a"
-            st.metric("Top Rerank Score", score_txt)
-
+        st.markdown("### Final Answer")
         if response.found and response.verification_passed:
-            st.markdown("### Final Answer")
-            st.write(response.answer)
-            if response.citations:
-                st.caption("Citations: " + ", ".join(f"`{c}`" for c in response.citations))
+            st.success(_strip_inline_citations(response.answer))
             if response.calculations:
                 st.markdown("**Verified Python Calculations**")
                 for calc in response.calculations:
@@ -168,17 +172,30 @@ def main() -> None:
             st.warning(f"**Not Found in Report:** {response.answer}")
         else:
             st.info(
-                "LLM generation is disabled or returned an error. "
-                "The retrieved supporting context is shown below.\n\n"
+                "Could not produce a verified answer.\n\n"
                 f"**Details:** {response.answer}"
             )
+
+        meta_cols = st.columns([1.2, 2.0, 1.0])
+        with meta_cols[0]:
+            if response.verification_passed and response.found:
+                st.markdown("**Verification:** `PASSED`")
+            elif response.verification_passed and not response.found:
+                st.markdown("**Verification:** `NOT FOUND`")
+            else:
+                st.markdown("**Verification:** `UNVERIFIED / ERROR`")
+        with meta_cols[1]:
+            st.markdown(f"**Basis Used:** `{response.basis_used}`")
+        with meta_cols[2]:
+            score_txt = f"{retrieval.max_rerank_score:.4f}" if retrieval.max_rerank_score is not None else "n/a"
+            st.markdown(f"**Top Rerank:** `{score_txt}`")
 
         if response.verification_notes:
             with st.expander("Verification Log", expanded=False):
                 for note in response.verification_notes:
                     st.write(f"- {note}")
 
-        with st.expander(f"Supporting Context ({len(retrieval.results)} chunk(s))", expanded=not response.found):
+        with st.expander(f"Supporting Context ({len(retrieval.results)} chunk(s))", expanded=False):
             for idx, r in enumerate(retrieval.results, start=1):
                 c = r.chunk
                 score = f"{r.rerank_score:.4f}" if r.rerank_score is not None else "n/a"

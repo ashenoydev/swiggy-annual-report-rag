@@ -148,11 +148,15 @@ Golden set: `eval/golden_set.json` (25 questions: 20 answerable verified from re
 
 **Streamlit UI Demo (`app.py`, verified on `http://localhost:8501` with zero console/UI errors):**
 
-1. **Answerable query — consolidated revenue with expandable Supporting Context (`rerank=0.9965`):**
+1. **Live verified Gemini answer upfront (clean text, zero inline citation clutter, `Verification: PASSED`, ~2s):**
+
+![Swiggy Annual Report AI Assistant — Live Verified Answer](reports/screenshots/streamlit_live_answer.png)
+
+2. **Expandable Supporting Context (consolidated revenue query, `rerank=0.9965`, 9 chunks):**
 
 ![Swiggy Annual Report AI Assistant — Answerable Query](reports/screenshots/streamlit_answerable.png)
 
-2. **Prompt-injection / out-of-scope refusal gate (`rerank=0.0003` → exact refusal):**
+3. **Prompt-injection / out-of-scope refusal gate (`rerank=0.0003` → exact refusal):**
 
 ![Swiggy Annual Report AI Assistant — Refusal Gate](reports/screenshots/streamlit_refusal.png)
 
