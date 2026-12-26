@@ -142,9 +142,15 @@ Golden set: `eval/golden_set.json` (25 questions: 20 answerable verified from re
 **CLI (`--question "What was Swiggy's consolidated revenue from operations in FY 2025-26?" --show-context`):**
 - Without `GEMINI_API_KEY`, the CLI gracefully prints `Basis: consolidated`, the missing-key notice, and the ranked Supporting Context table (top hit `8b2ddb3006596619`, `consolidated`, `table`, `PDF p.28`, `rerank=0.9950`).
 
-**Streamlit UI (`app.py`, verified on `http://localhost:8501` with zero console/UI errors):**
+**Streamlit UI Demo (`app.py`, verified on `http://localhost:8501` with zero console/UI errors):**
 
-![Swiggy Annual Report AI Assistant Streamlit UI](reports/screenshots/streamlit_answerable.png)
+1. **Answerable query — consolidated revenue with expandable Supporting Context (`rerank=0.9965`):**
+
+![Swiggy Annual Report AI Assistant — Answerable Query](reports/screenshots/streamlit_answerable.png)
+
+2. **Prompt-injection / out-of-scope refusal gate (`rerank=0.0003` → exact refusal):**
+
+![Swiggy Annual Report AI Assistant — Refusal Gate](reports/screenshots/streamlit_refusal.png)
 
 ## Limitations & Future Work
 
