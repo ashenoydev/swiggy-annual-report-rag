@@ -6,6 +6,8 @@ An AI-powered Retrieval-Augmented Generation (RAG) application built in **plain 
 
 ![Swiggy Annual Report AI Assistant — Animated Demo](reports/screenshots/demo.gif)
 
+- **HD Video Demo (MP4, H.264, 229 KB):** [reports/screenshots/demo.mp4](reports/screenshots/demo.mp4)
+
 ## Source Document
 
 - **Report:** Swiggy Limited — Annual Report FY 2025–26 (*Bringing India closer to joy*)
