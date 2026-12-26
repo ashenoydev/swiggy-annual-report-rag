@@ -37,6 +37,7 @@ index/
 *.png
 *.jpg
 *.jpeg
+!reports/screenshots/*.png
 
 # IDE / OS
 .vscode/

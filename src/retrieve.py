@@ -326,16 +326,24 @@ class HybridRetriever:
         self,
         query: str,
         mode: RetrievalMode = "full",
+        scope_override: str | None = None,
+        top_k_override: int | None = None,
     ) -> RetrievalResult:
         """Execute hybrid retrieval, reranking, scope routing, and neighbor expansion."""
-        scope_filter, scope_used = detect_scope_intent(query)
+        if scope_override in ("consolidated", "standalone"):
+            scope_filter, scope_used = scope_override, scope_override
+        else:
+            scope_filter, scope_used = detect_scope_intent(query)
         sub_queries = decompose_query(query)
 
         # Aggregate candidates across sub-queries, deduplicating by chunk_id.
         merged: dict[str, RetrievedChunk] = {}
         for sq in sub_queries:
-            sq_scope, _ = detect_scope_intent(sq)
-            active_scope = sq_scope if sq_scope in ("standalone", "consolidated") else scope_filter
+            if scope_override in ("consolidated", "standalone"):
+                active_scope = scope_override
+            else:
+                sq_scope, _ = detect_scope_intent(sq)
+                active_scope = sq_scope if sq_scope in ("standalone", "consolidated") else scope_filter
             pool = self._retrieve_single_pool(sq, active_scope, mode=mode)
             for cid, rrf_score, dr, br in pool:
                 chunk = self.chunk_map.get(cid)
@@ -357,7 +365,7 @@ class HybridRetriever:
                         existing.bm25_rank = br
 
         candidates = sorted(merged.values(), key=lambda c: c.rrf_score, reverse=True)
-        final_k = self.config.retrieval.final_top_k
+        final_k = top_k_override if top_k_override is not None else self.config.retrieval.final_top_k
 
         if mode in ("hybrid_rerank", "full") and self._load_reranker_enabled and candidates:
             rerank_pool = candidates[: max(final_k * 4, 24)]
