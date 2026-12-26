@@ -10,6 +10,7 @@ import pytest
 from src.extract import (
     AUDIT_CSV_COLUMNS,
     ExtractedPage,
+    normalize_rupee_glyph,
     table_to_markdown,
     validate_no_silent_empty_pages,
     write_page_audit_csv,
@@ -82,3 +83,11 @@ def test_write_page_audit_csv_schema(tmp_path: Path) -> None:
         assert rows[0]["pdf_page"] == "1"
         assert rows[0]["extraction_method"] == "native"
         assert rows[0]["table_count"] == "1"
+
+
+def test_normalize_rupee_glyph_currency_context_only() -> None:
+    sample = "(All amounts in ` Crore, unless otherwise stated) face value of ` 1 each; `keep`"
+    normalized = normalize_rupee_glyph(sample)
+    assert "in ₹ Crore" in normalized
+    assert "of ₹ 1" in normalized
+    assert "`keep`" in normalized

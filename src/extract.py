@@ -33,10 +33,23 @@ AUDIT_CSV_COLUMNS = [
 ]
 
 _UNIT_PATTERN = re.compile(
-    r"(\(\s*(?:₹|INR|Rs\.?)\s*(?:in\s+)?(?:crores?|millions?|lakhs?|billions?)\s*(?:,\s*except[^)]*)?\)"
-    r"|(?:all\s+amounts?\s+(?:are\s+)?in|amounts?\s+in|currency\s*:)\s*(?:₹|INR|Rs\.?)\s*(?:in\s+)?(?:crores?|millions?|lakhs?|billions?)[^\n]{0,40})",
+    r"(\(\s*(?:₹|INR|Rs\.?|`)\s*(?:in\s+)?(?:crores?|millions?|lakhs?|billions?)\s*(?:,\s*(?:except|unless)[^)]*)?\)"
+    r"|(?:all\s+amounts?\s+(?:are\s+)?in|amounts?\s+in|currency\s*:)\s*(?:₹|INR|Rs\.?|`)\s*(?:in\s+)?(?:crores?|millions?|lakhs?|billions?)[^\n]{0,40})",
     re.IGNORECASE,
 )
+
+_RUPEE_BACKTICK_PATTERN = re.compile(
+    r"(?<=\bin\s)`(?=\s*(?:crores?|millions?|lakhs?|billions?)\b)"
+    r"|(?<=\bof\s)`(?=\s*\d)"
+    r"|(?<=\()`(?=\s*\d)"
+    r"|(?<=value of\s)`(?=\s*\d)",
+    re.IGNORECASE,
+)
+
+
+def normalize_rupee_glyph(text: str) -> str:
+    """Replace backtick glyph artifact with ₹ strictly in currency contexts."""
+    return _RUPEE_BACKTICK_PATTERN.sub("₹", text)
 
 
 class ExtractedTable(BaseModel):
@@ -94,6 +107,7 @@ def _clean_cell(value: Any) -> str:
     text = str(value).replace("\u00a0", " ")
     text = re.sub(r"\s*\n\s*", " ", text)
     text = re.sub(r"[ \t]+", " ", text).strip()
+    text = normalize_rupee_glyph(text)
     return text.replace("|", "\\|")
 
 
@@ -182,34 +196,115 @@ def _find_unit_hint(text: str) -> str:
     """Extract currency/unit annotation from page or table-adjacent text."""
     match = _UNIT_PATTERN.search(text)
     if match:
-        return re.sub(r"\s+", " ", match.group(1)).strip()
+        cleaned = re.sub(r"\s+", " ", match.group(1)).strip()
+        cleaned = normalize_rupee_glyph(cleaned)
+        if cleaned.endswith(")") and "(" not in cleaned:
+            cleaned = cleaned[:-1].strip()
+        return cleaned
     return ""
 
 
-def _find_table_title(plumber_page: Any, table_bbox: tuple[float, float, float, float]) -> str:
-    """Extract probable title text immediately above a table bounding box."""
-    x0, top, x1, _bottom = table_bbox
-    search_top = max(0.0, top - 90.0)
+def _enclosing_x_bounds(
+    plumber_page: Any,
+    table_bbox: tuple[float, float, float, float],
+) -> tuple[float, float]:
+    """Return horizontal bounds of the half-page for 2-page spreads, else full page."""
+    x0, _top, x1, _bottom = table_bbox
+    page_w = float(plumber_page.width)
+    page_h = float(plumber_page.height)
+    is_spread = page_w > page_h * 1.2
+    if not is_spread:
+        return 0.0, page_w
+    mid = page_w / 2.0
+    center_x = (x0 + x1) / 2.0
+    if center_x < mid:
+        return 0.0, mid
+    return mid, page_w
+
+
+def _find_table_title(
+    plumber_page: Any,
+    table_bbox: tuple[float, float, float, float],
+) -> str:
+    """Extract probable title text immediately above a table within its page half."""
+    _x0, top, _x1, _bottom = table_bbox
+    bound_left, bound_right = _enclosing_x_bounds(plumber_page, table_bbox)
+    search_top = max(0.0, top - 110.0)
     if top <= search_top:
         return ""
     try:
-        crop = plumber_page.crop((0.0, search_top, plumber_page.width, top))
+        crop = plumber_page.crop((bound_left, search_top, bound_right, top))
         above_text = (crop.extract_text() or "").strip()
     except Exception:
         return ""
 
-    lines = [ln.strip() for ln in above_text.splitlines() if ln.strip()]
+    lines = [normalize_rupee_glyph(ln.strip()) for ln in above_text.splitlines() if ln.strip()]
     if not lines:
         return ""
-    # Skip trailing pure unit lines when picking the title.
     title_lines: list[str] = []
     for ln in reversed(lines):
-        if _UNIT_PATTERN.fullmatch(ln.strip()) or len(ln) <= 3:
+        low = ln.lower()
+        if (
+            _UNIT_PATTERN.fullmatch(ln)
+            or low.startswith("cin:")
+            or low.startswith("(all amount")
+            or len(ln) <= 3
+        ):
             continue
         title_lines.append(ln)
         if len(title_lines) >= 2:
             break
     return " ".join(reversed(title_lines))[:180]
+
+
+def _extract_table_rows_with_outer_cols(
+    plumber_page: Any,
+    tbl: Any,
+    bound_left: float,
+    bound_right: float,
+) -> list[list[Any]]:
+    """Re-extract a table expanding horizontally to capture borderless outer columns."""
+    x0, top, x1, bottom = tbl.bbox
+    # Only expand when there is meaningful margin inside the enclosing page half.
+    needs_expand = (x0 - bound_left) > 35.0 or (bound_right - x1) > 35.0
+    if not needs_expand:
+        return tbl.extract() or []
+
+    # Collect interior vertical line x-positions from the detected table cells.
+    v_positions: set[float] = set()
+    for cell in tbl.cells or []:
+        if cell is None:
+            continue
+        cx0, _ctop, cx1, _cbot = cell
+        v_positions.add(round(cx0, 1))
+        v_positions.add(round(cx1, 1))
+
+    # Avoid duplicating lines that sit almost on the outer margin.
+    sorted_vs = sorted(
+        x for x in v_positions if (bound_left + 8.0) < x < (bound_right - 8.0)
+    )
+    if not sorted_vs:
+        return tbl.extract() or []
+
+    explicit_vs = [bound_left + 1.0, *sorted_vs, bound_right - 1.0]
+    try:
+        expanded_crop = plumber_page.crop(
+            (bound_left, max(0.0, top - 2.0), bound_right, min(plumber_page.height, bottom + 2.0))
+        )
+        rows = expanded_crop.extract_table(
+            table_settings={
+                "vertical_strategy": "explicit",
+                "explicit_vertical_lines": explicit_vs,
+                "horizontal_strategy": "lines",
+                "snap_tolerance": 3,
+                "join_tolerance": 3,
+            }
+        )
+        if rows:
+            return rows
+    except Exception as exc:
+        logger.debug("Expanded table extraction failed, falling back: %s", exc)
+    return tbl.extract() or []
 
 
 def extract_tables_from_page(
@@ -246,8 +341,11 @@ def extract_tables_from_page(
     page_unit_hint = _find_unit_hint(raw_text)
     extracted: list[ExtractedTable] = []
     for idx, tbl in enumerate(found_tables, start=1):
+        bound_left, bound_right = _enclosing_x_bounds(plumber_page, tbl.bbox)
         try:
-            raw_rows = tbl.extract()
+            raw_rows = _extract_table_rows_with_outer_cols(
+                plumber_page, tbl, bound_left, bound_right
+            )
         except Exception as exc:
             logger.debug("Table %d extraction failed: %s", idx, exc)
             continue
@@ -257,9 +355,10 @@ def extract_tables_from_page(
         if len(non_empty_rows) < 2:
             continue
 
+        title = _find_table_title(plumber_page, tbl.bbox)
         headers, body, markdown = table_to_markdown(
             non_empty_rows,
-            title=_find_table_title(plumber_page, tbl.bbox),
+            title=title,
             unit_hint=page_unit_hint,
         )
         if len(headers) < 2 or not body:
@@ -268,7 +367,7 @@ def extract_tables_from_page(
         extracted.append(
             ExtractedTable(
                 table_index=idx,
-                title=_find_table_title(plumber_page, tbl.bbox),
+                title=title,
                 unit_hint=page_unit_hint,
                 headers=headers,
                 rows=body,
@@ -449,7 +548,7 @@ def extract_pdf(
             pl_page = plumber_doc.pages[idx]
 
             rotation = int(mu_page.rotation or 0)
-            raw_text = (mu_page.get_text("text", sort=True) or "").strip()
+            raw_text = normalize_rupee_glyph((mu_page.get_text("text", sort=True) or "").strip())
             image_cov = compute_image_coverage_pct(mu_page)
             has_drawings = len(mu_page.get_drawings()) > 0
             raw_len = len(raw_text)
