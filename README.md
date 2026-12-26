@@ -2,6 +2,10 @@
 
 An AI-powered Retrieval-Augmented Generation (RAG) application built in **plain Python** (no LangChain / LlamaIndex) that answers natural-language questions strictly from Swiggy's Annual Report, with auditable PDF extraction, 300-DPI OCR, hybrid Dense + BM25 retrieval, cross-encoder reranking, and code-level anti-hallucination verification.
 
+## Project Demo
+
+![Swiggy Annual Report AI Assistant — Animated Demo](reports/screenshots/demo.gif)
+
 ## Source Document
 
 - **Report:** Swiggy Limited — Annual Report FY 2025–26 (*Bringing India closer to joy*)
